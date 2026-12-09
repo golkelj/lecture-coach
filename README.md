@@ -210,6 +210,12 @@ batch failure, compression codecs, text preservation, and validation mismatches.
 Rule tests cover type enforcement, bounds, nulls, duplicate values, categories,
 patterns, malformed contracts, invalid rows, and blocked conversions.
 
+### Keeping data rules reproducible
+
+Commit your TOML rules alongside your project code so changes to data expectations
+can be reviewed in Git. Use the same rules file for linting, conversion, and
+validation; changing the contract between steps can produce different results.
+
 ## Scope and limitations
 
 Each file is loaded into memory; this version is intended for datasets that fit
