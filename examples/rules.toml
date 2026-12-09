@@ -1,0 +1,18 @@
+allow_extra_columns = false
+null_values = [""]
+
+[columns.item]
+type = "string"
+nullable = false
+unique = true
+allowed = ["apple", "orange", "pear"]
+
+[columns.quantity]
+type = "integer"
+nullable = false
+min = 0
+
+[columns.price]
+type = "number"
+nullable = false
+min = 0

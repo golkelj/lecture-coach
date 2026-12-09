@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>tabular-convert — CSV to Parquet, locally</title>
+  <title>tabular-convert — A rule-driven linter for tabular data</title>
   <style>
     body { font: 17px/1.65 system-ui, sans-serif; color: #172033; background: #f4f7fa; margin: 0; }
     main { max-width: 850px; margin: 3rem auto; padding: 2rem; background: white; border-radius: 16px; }
@@ -14,26 +14,67 @@
 </head>
 <body><main>
   <p class="label">DSC 190 · Python CLI project</p>
-  <h1>CSV → Parquet.<br>Preview, convert, verify.</h1>
-  <p><strong>tabular-convert</strong> helps students and data scientists migrate
-    CSV datasets to compressed Parquet. It handles folders, protects existing
-    outputs, and checks converted files so format changes are repeatable and inspectable.</p>
-  <p>Runs locally using Python and PyArrow. No API key or account required.</p>
+  <h1>Your data. Your rules.<br>Lint before you convert.</h1>
+  <p><strong>Data quality is essential to reliable analysis.</strong> Ambiguous types,
+    unexpected categories, and missing values should be checked against explicit
+    expectations. Like a linter for code, <strong>tabular-convert</strong> reports
+    violations of your data rules before converting CSV to Parquet.</p>
+  <p>You define the rules; deterministic Python code enforces them. No AI agent
+    decides how to repair your data. No model, API key, or account is required.</p>
   <p><a href="https://github.com/golkelj/lecture-coach">Source code and full documentation on GitHub</a></p>
   <h2>Install</h2>
   <p>With Python 3.11+ and <a href="https://docs.astral.sh/uv/">uv</a>, run inside a uv project:</p>
   <pre><code>uv add "git+https://github.com/golkelj/lecture-coach.git"
 uv run tabular-convert --help</code></pre>
+  <h2>1. Define the contract</h2>
+  <p>Save this as <code>rules.toml</code> for a CSV with student IDs and scores:</p>
+  <pre><code>allow_extra_columns = false
+null_values = [""]
+
+[columns.student_id]
+type = "string"
+nullable = false
+unique = true
+pattern = "[0-9]{5}"
+
+[columns.score]
+type = "integer"
+nullable = false
+min = 0
+max = 100</code></pre>
+  <p>Rules support explicit types, required values, uniqueness, numeric bounds,
+    allowed categories, and full-match regular expressions. Types include string,
+    integer, number, boolean, and date. Extra columns can be rejected explicitly.</p>
+  <h2>2. Lint without changing data</h2>
+  <pre><code>uv run tabular-convert lint students.csv --rules rules.toml</code></pre>
+  <p>For a score of 105, the tool reports:</p>
+  <pre><code>students.csv: record 2, column 'score': value '105' exceeds max 100
+FAIL: 1 violation(s)</code></pre>
+  <p>Record numbers count the header as record 1. A failed check exits with code 1,
+    making linting usable in scripts and automated pipelines. It never repairs data silently.</p>
+  <h2>3. Convert only data that passes</h2>
+  <pre><code>uv run tabular-convert convert students.csv --rules rules.toml
+uv run tabular-convert validate students.csv students.parquet --rules rules.toml --values</code></pre>
+  <p>Conversion enforces the contract before writing. Invalid files cannot replace
+    existing output, even with <code>--overwrite</code>. String IDs keep leading
+    zeroes; declared numeric columns are parsed using fixed rules. Validation uses
+    the same contract to compare the resulting Parquet data.</p>
+  <p>Try the repository's included example with
+    <code>uv run tabular-convert lint examples/sales.csv --rules examples/rules.toml</code>.</p>
   <h2>Preview a folder conversion</h2>
-  <pre><code>uv run tabular-convert convert data/ --output-dir parquet/ --recursive --dry-run</code></pre>
+  <pre><code>uv run tabular-convert convert data/ --rules rules.toml --output-dir parquet/ --recursive --dry-run</code></pre>
   <p>Shows planned paths without writing files. Remove <code>--dry-run</code> to
-    convert. Subfolders are preserved; recursion is opt-in.</p>
+    convert. Subfolders are preserved; recursion is opt-in. A dry run does not lint
+    CSV contents. Batch conversion checks each file separately and reports failures.</p>
   <h2>Convert with the settings you need</h2>
   <pre><code>uv run tabular-convert convert data.csv --compression zstd
 uv run tabular-convert convert codes.csv --delimiter ';' --all-strings</code></pre>
   <p>Supports Zstandard, Snappy, Gzip, and uncompressed outputs. Use
     <code>--all-strings</code> to preserve identifiers like <code>00123</code>.
     Sources are preserved; outputs are skipped unless <code>--overwrite</code> is supplied.</p>
+  <p>Without <code>--rules</code>, the converter uses type inference and skips
+    contract checks. Do not combine <code>--all-strings</code> with rules; declare
+    string types in the contract instead.</p>
   <h2>Check the result</h2>
   <pre><code>uv run tabular-convert inspect data.parquet
 uv run tabular-convert validate data.csv data.parquet --values</code></pre>
@@ -43,10 +84,14 @@ PASS: column types
 PASS: values and row order</code></pre>
   <p>Inspection shows column types and null counts. Validation checks structure;
     <code>--values</code> also compares the actual values and row order.
-    Reuse any CSV parsing options you used when converting.</p>
+    Reuse any CSV parsing options and rules you used when converting.</p>
   <h2>Design and boundaries</h2>
   <ul>
     <li>Atomic output publication avoids leaving partially written Parquet files.</li>
+    <li>Null markers are explicit (empty text by default); nulls are allowed unless nullable is false.</li>
+    <li>Every declared column must exist. Allowed extra columns remain strings; whitespace is not trimmed.</li>
+    <li>Booleans require lowercase true/false; dates require YYYY-MM-DD. Numbers use finite float64 values.</li>
+    <li>Rules apply per file. Passing checks establishes compliance with your contract, not universal data correctness.</li>
     <li>Batch summaries distinguish conversions, skips, and failures.</li>
     <li>Automated tests exercise overwrite protection, malformed input, compression, and validation.</li>
     <li>Each dataset must fit in memory. CSVs require headers and consistent row structure.</li>

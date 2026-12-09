@@ -1,7 +1,7 @@
 [project]
 name = "tabular-convert"
 version = "0.1.0"
-description = "Safe local CSV-to-Parquet conversion and validation"
+description = "Rule-driven CSV data linting, safe Parquet conversion, and validation"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["pyarrow>=18,<24"]

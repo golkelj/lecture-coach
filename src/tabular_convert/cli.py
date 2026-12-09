@@ -11,8 +11,14 @@ import pyarrow as pa
 import pyarrow.csv as csv
 import pyarrow.parquet as pq
 
+from .rules import check_csv, checked_table, load_rules
 
-def read_csv(source, *, delimiter=",", encoding="utf8", all_strings=False):
+
+def read_csv(source, *, delimiter=",", encoding="utf8", all_strings=False, rules=None):
+    if rules is not None:
+        if all_strings:
+            raise ValueError("--all-strings cannot be combined with --rules; declare string types in the rules")
+        return checked_table(source, rules, delimiter=delimiter, encoding=encoding)
     options = csv.ConvertOptions(auto_dict_encode=False)
     if all_strings:
         # Read only the header without type inference, preserving IDs and dates as text.
@@ -27,13 +33,13 @@ def read_csv(source, *, delimiter=",", encoding="utf8", all_strings=False):
 
 
 def convert_file(source, destination, *, overwrite=False, compression="zstd", delimiter=",",
-                 encoding="utf8", all_strings=False):
+                 encoding="utf8", all_strings=False, rules=None):
     """Publish a completed Parquet file atomically; never alter the source."""
     if source.resolve() == destination.resolve():
         raise ValueError("Source and destination must differ")
     if destination.exists() and not overwrite:
         raise FileExistsError(f"Output already exists: {destination}")
-    table = read_csv(source, delimiter=delimiter, encoding=encoding, all_strings=all_strings)
+    table = read_csv(source, delimiter=delimiter, encoding=encoding, all_strings=all_strings, rules=rules)
     destination.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(suffix=".parquet", dir=destination.parent)
     os.close(fd)
@@ -85,7 +91,7 @@ def run_conversion(args):
         try:
             rows = convert_file(source, destination, overwrite=args.overwrite,
                                 compression=args.compression, delimiter=args.delimiter,
-                                encoding=args.encoding, all_strings=args.all_strings)
+                                encoding=args.encoding, all_strings=args.all_strings, rules=args.rules)
             converted += 1
             rows_total += rows
             input_bytes += source.stat().st_size
@@ -124,7 +130,7 @@ def inspect_file(path):
 
 def validate_files(args):
     source = read_csv(args.source, delimiter=args.delimiter, encoding=args.encoding,
-                      all_strings=args.all_strings)
+                      all_strings=args.all_strings, rules=args.rules)
     output = pq.ParquetFile(args.parquet).read()
     checks = {
         "row count": source.num_rows == output.num_rows,
@@ -139,7 +145,7 @@ def validate_files(args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Convert CSV datasets to Parquet locally.")
+    parser = argparse.ArgumentParser(description="Lint CSV data with explicit rules and convert to Parquet locally.")
     commands = parser.add_subparsers(dest="command", required=True)
     convert = commands.add_parser("convert", help="Convert a CSV file or folder")
     convert.add_argument("source", type=Path)
@@ -149,6 +155,12 @@ def main(argv=None):
     convert.add_argument("--overwrite", action="store_true")
     convert.add_argument("--compression", choices=["zstd", "snappy", "gzip", "none"], default="zstd")
     csv_arguments(convert)
+    convert.add_argument("--rules", type=Path, help="Require a TOML data contract before writing")
+    lint = commands.add_parser("lint", help="Check CSV records against explicit TOML rules")
+    lint.add_argument("source", type=Path)
+    lint.add_argument("--rules", type=Path, required=True)
+    lint.add_argument("--delimiter", type=delimiter_value, default=",")
+    lint.add_argument("--encoding", default="utf8")
     inspect = commands.add_parser("inspect", help="Show Parquet schema, rows, and null counts")
     inspect.add_argument("parquet", type=Path)
     validate = commands.add_parser("validate", help="Compare CSV and Parquet structure")
@@ -156,8 +168,19 @@ def main(argv=None):
     validate.add_argument("parquet", type=Path)
     validate.add_argument("--values", action="store_true", help="Also compare values and row order")
     csv_arguments(validate)
+    validate.add_argument("--rules", type=Path, help="Use the same explicit types and rules as conversion")
     args = parser.parse_args(argv)
     try:
+        if getattr(args, "rules", None) is not None:
+            args.rules = load_rules(args.rules)
+            if getattr(args, "all_strings", False):
+                raise ValueError("--all-strings cannot be combined with --rules")
+        if args.command == "lint":
+            table, issues = check_csv(args.source, args.rules, delimiter=args.delimiter, encoding=args.encoding)
+            for issue in issues:
+                print(f"{args.source}: {issue}")
+            print(f"FAIL: {len(issues)} violation(s)" if issues else f"PASS: {table.num_rows} rows satisfy the rules")
+            return 1 if issues else 0
         if args.command == "inspect":
             return inspect_file(args.parquet)
         if args.command == "validate":
