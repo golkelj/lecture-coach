@@ -31,17 +31,58 @@ def convert_file(source, destination, *, overwrite=False, compression="zstd", de
         Path(temporary).unlink(missing_ok=True)
 
 
+def conversion_plan(source, output_dir=None, recursive=False):
+    if not source.exists():
+        raise ValueError(f"Input does not exist: {source}")
+    if source.is_file():
+        if source.suffix.lower() != ".csv":
+            raise ValueError("Input file must have a .csv extension")
+        files = [source]
+        root = source.parent
+    else:
+        root = source
+        files = sorted(p for p in (source.rglob("*") if recursive else source.iterdir())
+                       if p.is_file() and not p.is_symlink() and p.suffix.lower() == ".csv")
+    if not files:
+        raise ValueError(f"No CSV files found in {source}")
+    plan = [(p, (output_dir / p.relative_to(root) if output_dir else p).with_suffix(".parquet"))
+            for p in files]
+    targets = [str(destination.resolve()) for _, destination in plan]
+    if len(set(targets)) != len(targets):
+        raise ValueError("Multiple CSV files map to the same output filename")
+    return plan
+
+
+def run_conversion(args):
+    failures = 0
+    for source, destination in conversion_plan(args.source, args.output_dir, args.recursive):
+        if destination.exists() and not args.overwrite:
+            print(f"Skipped existing output: {destination}")
+            continue
+        if args.dry_run:
+            print(f"Would convert {source} -> {destination}")
+            continue
+        try:
+            rows = convert_file(source, destination, overwrite=args.overwrite)
+            print(f"Converted {source} -> {destination} ({rows} rows)")
+        except (OSError, ValueError) as error:
+            failures += 1
+            print(f"Failed {source}: {error}")
+    return 1 if failures else 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Convert CSV datasets to Parquet locally.")
     commands = parser.add_subparsers(dest="command", required=True)
-    convert = commands.add_parser("convert", help="Convert a CSV file")
+    convert = commands.add_parser("convert", help="Convert a CSV file or folder")
     convert.add_argument("source", type=Path)
+    convert.add_argument("--output-dir", type=Path)
+    convert.add_argument("--recursive", action="store_true")
+    convert.add_argument("--dry-run", action="store_true")
+    convert.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
     try:
-        output = args.source.with_suffix(".parquet")
-        rows = convert_file(args.source, output)
-        print(f"Converted {args.source} -> {output} ({rows} rows)")
-        return 0
+        return run_conversion(args)
     except (OSError, ValueError) as error:
         print(f"Error: {error}")
         return 1
