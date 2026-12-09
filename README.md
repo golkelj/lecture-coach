@@ -33,6 +33,15 @@ uv run tabular-convert convert data.csv
 Creates `data.parquet` beside the CSV using Zstandard compression. The source is
 never edited. Existing outputs are skipped unless you pass `--overwrite`.
 
+### Paths with spaces
+
+Wrap file and folder paths in quotes when they contain spaces:
+
+```bash
+uv run tabular-convert convert "class data/sales report.csv" --output-dir "converted data"
+uv run tabular-convert inspect "converted data/sales report.parquet"
+```
+
 ### Preview or run a batch
 
 ```bash
