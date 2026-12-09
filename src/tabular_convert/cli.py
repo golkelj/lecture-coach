@@ -1,6 +1,7 @@
 """Command-line interface for tabular-convert."""
 
 import argparse
+import csv as stdlib_csv
 import os
 from pathlib import Path
 import tempfile
@@ -14,10 +15,13 @@ import pyarrow.parquet as pq
 def read_csv(source, *, delimiter=",", encoding="utf8", all_strings=False):
     options = csv.ConvertOptions(auto_dict_encode=False)
     if all_strings:
-        # Discover names with the same parser, then override all inferred types.
-        with csv.open_csv(source, read_options=csv.ReadOptions(encoding=encoding),
-                          parse_options=csv.ParseOptions(delimiter=delimiter)) as reader:
-            options = csv.ConvertOptions(column_types={name: pa.string() for name in reader.schema.names})
+        # Read only the header without type inference, preserving IDs and dates as text.
+        with source.open(encoding=encoding, newline="") as handle:
+            names = next((row for row in stdlib_csv.reader(handle, delimiter=delimiter) if row), [])
+        if not names:
+            raise ValueError("CSV has no header")
+        names[0] = names[0].lstrip("\ufeff")
+        options = csv.ConvertOptions(column_types={name: pa.string() for name in names})
     return csv.read_csv(source, read_options=csv.ReadOptions(encoding=encoding),
                         parse_options=csv.ParseOptions(delimiter=delimiter), convert_options=options)
 
@@ -87,7 +91,7 @@ def run_conversion(args):
             input_bytes += source.stat().st_size
             output_bytes += destination.stat().st_size
             print(f"Converted {source} -> {destination} ({rows} rows)")
-        except (OSError, ValueError, pa.ArrowException) as error:
+        except (OSError, ValueError, LookupError, pa.ArrowException) as error:
             failures += 1
             print(f"Failed {source}: {error}", file=sys.stderr)
     print(f"Summary: {converted} converted, {skipped} skipped, {failures} failed, {planned} planned")
@@ -109,6 +113,31 @@ def csv_arguments(parser):
     parser.add_argument("--all-strings", action="store_true", help="Preserve text such as zero-prefixed IDs")
 
 
+def inspect_file(path):
+    table = pq.ParquetFile(path).read()
+    print(f"File: {path}\nRows: {table.num_rows}\nColumns: {table.num_columns}")
+    print("Column\tType\tNulls")
+    for field, column in zip(table.schema, table.columns):
+        print(f"{field.name}\t{field.type}\t{column.null_count}")
+    return 0
+
+
+def validate_files(args):
+    source = read_csv(args.source, delimiter=args.delimiter, encoding=args.encoding,
+                      all_strings=args.all_strings)
+    output = pq.ParquetFile(args.parquet).read()
+    checks = {
+        "row count": source.num_rows == output.num_rows,
+        "column names and order": source.column_names == output.column_names,
+        "column types": source.schema.equals(output.schema, check_metadata=False),
+    }
+    if args.values:
+        checks["values and row order"] = source.equals(output, check_metadata=False)
+    for label, passed in checks.items():
+        print(f"{'PASS' if passed else 'FAIL'}: {label}")
+    return 0 if all(checks.values()) else 1
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Convert CSV datasets to Parquet locally.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -120,8 +149,19 @@ def main(argv=None):
     convert.add_argument("--overwrite", action="store_true")
     convert.add_argument("--compression", choices=["zstd", "snappy", "gzip", "none"], default="zstd")
     csv_arguments(convert)
+    inspect = commands.add_parser("inspect", help="Show Parquet schema, rows, and null counts")
+    inspect.add_argument("parquet", type=Path)
+    validate = commands.add_parser("validate", help="Compare CSV and Parquet structure")
+    validate.add_argument("source", type=Path)
+    validate.add_argument("parquet", type=Path)
+    validate.add_argument("--values", action="store_true", help="Also compare values and row order")
+    csv_arguments(validate)
     args = parser.parse_args(argv)
     try:
+        if args.command == "inspect":
+            return inspect_file(args.parquet)
+        if args.command == "validate":
+            return validate_files(args)
         return run_conversion(args)
     except (OSError, ValueError, LookupError, pa.ArrowException) as error:
         print(f"Error: {error}", file=sys.stderr)
