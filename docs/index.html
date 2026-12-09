@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tabular-convert — CSV to Parquet, locally</title>
+  <style>
+    body { font: 17px/1.65 system-ui, sans-serif; color: #172033; background: #f4f7fa; margin: 0; }
+    main { max-width: 850px; margin: 3rem auto; padding: 2rem; background: white; border-radius: 16px; }
+    h1 { font-size: 2.5rem; line-height: 1.15; } h2 { margin-top: 2rem; }
+    a { color: #0759b5; } pre { background: #142238; color: #e5f1ff; padding: 1rem; overflow-x: auto; border-radius: 8px; }
+    code { font-size: .9em; } .label { color: #0759b5; font-weight: 600; }
+  </style>
+</head>
+<body><main>
+  <p class="label">DSC 190 · Python CLI project</p>
+  <h1>CSV → Parquet.<br>Preview, convert, verify.</h1>
+  <p><strong>tabular-convert</strong> helps students and data scientists migrate
+    CSV datasets to compressed Parquet. It handles folders, protects existing
+    outputs, and checks converted files so format changes are repeatable and inspectable.</p>
+  <p>Runs locally using Python and PyArrow. No API key or account required.</p>
+  <p><a href="https://github.com/golkelj/lecture-coach">Source code and full documentation on GitHub</a></p>
+  <h2>Install</h2>
+  <p>With Python 3.11+ and <a href="https://docs.astral.sh/uv/">uv</a>, run inside a uv project:</p>
+  <pre><code>uv add "git+https://github.com/golkelj/lecture-coach.git"
+uv run tabular-convert --help</code></pre>
+  <h2>Preview a folder conversion</h2>
+  <pre><code>uv run tabular-convert convert data/ --output-dir parquet/ --recursive --dry-run</code></pre>
+  <p>Shows planned paths without writing files. Remove <code>--dry-run</code> to
+    convert. Subfolders are preserved; recursion is opt-in.</p>
+  <h2>Convert with the settings you need</h2>
+  <pre><code>uv run tabular-convert convert data.csv --compression zstd
+uv run tabular-convert convert codes.csv --delimiter ';' --all-strings</code></pre>
+  <p>Supports Zstandard, Snappy, Gzip, and uncompressed outputs. Use
+    <code>--all-strings</code> to preserve identifiers like <code>00123</code>.
+    Sources are preserved; outputs are skipped unless <code>--overwrite</code> is supplied.</p>
+  <h2>Check the result</h2>
+  <pre><code>uv run tabular-convert inspect data.parquet
+uv run tabular-convert validate data.csv data.parquet --values</code></pre>
+  <pre><code>PASS: row count
+PASS: column names and order
+PASS: column types
+PASS: values and row order</code></pre>
+  <p>Inspection shows column types and null counts. Validation checks structure;
+    <code>--values</code> also compares the actual values and row order.
+    Reuse any CSV parsing options you used when converting.</p>
+  <h2>Design and boundaries</h2>
+  <ul>
+    <li>Atomic output publication avoids leaving partially written Parquet files.</li>
+    <li>Batch summaries distinguish conversions, skips, and failures.</li>
+    <li>Automated tests exercise overwrite protection, malformed input, compression, and validation.</li>
+    <li>Each dataset must fit in memory. CSVs require headers and consistent row structure.</li>
+    <li>Small files may grow due to Parquet metadata. This is a converter, not an automatic data cleaner.</li>
+  </ul>
+</main></body>
+</html>
