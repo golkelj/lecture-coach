@@ -14,7 +14,7 @@ uv add "git+https://github.com/golkelj/lecture-coach.git"
 uv run tabular-convert --help
 ```
 
-Requires Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.10 or newer and [uv](https://docs.astral.sh/uv/).
 The repository retains its original `lecture-coach` name; the installed command
 and package are named `tabular-convert`.
 
